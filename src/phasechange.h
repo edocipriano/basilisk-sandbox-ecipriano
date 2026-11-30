@@ -23,6 +23,7 @@ Phase * liq, * gas;
 char ** liq_species = NULL, ** gas_species = NULL;
 
 scalar fu[];  // volume fraction transporting the gas tracers with nv = 2
+scalar fu1[]; // and the liquid tracers with nv = 2 and !pcm.remap
 scalar T[], Y[];
 
 #include "regression.h"
@@ -42,7 +43,8 @@ the localization of the expansion term (`expansion`, `shifting`), the
 treatment of the diffusion (`fick_corrected`, `molar_diffusion`,
 `mass_diffusion_enthalpy`, `normalize`), and the physics
 included in the model (`boiling`, `isothermal`, `isomassfrac`,
-`isothermal_interface`, `divergence`, `chemistry`, `emissivity`). The models
+`isothermal_interface`, `divergence`, `chemistry`, `emissivity`), and the
+update of the phase tracers by the phase change (`remap`). The models
 set their own values in `init`, which can be overridden by the simulation in
 `end_init`. */
 
@@ -70,6 +72,7 @@ struct PhaseChangeModel {
   bool chemistry;
   bool normalize;
   double emissivity;
+  bool remap;
 } pcm = {
   ADVECTION_VELOCITY,         // advection
   SHIFT_TO_LIQUID,            // shifting
@@ -93,6 +96,7 @@ struct PhaseChangeModel {
   false,                      // chemistry
   true,                       // normalize
   0.,                         // emissivity
+  true,                       // remap
 };
 
 /**
@@ -294,15 +298,22 @@ The phase change moves the interface with the total vaporization rate
 `mEvapTot`. The phase tracers are not transported by this step (they are
 removed from `f.tracers`): they are updated from the change of the volume
 fraction with their interfacial values, see *phasechange_tracers()* in
-[regression.h](regression.h). */
+[regression.h](regression.h).
+
+With `pcm.remap = false` (for debugging) we use the previous approach
+instead: the phase tracers stay in `f.tracers` and are transported (or
+rescaled) by the regression of the interface, and the volume converted by
+phase change leaves the phase with the value of the cell instead of the
+interfacial value. */
 
 void phasechange_regression (void) {
   scalar f0[];
-  foreach()
-    f0[] = f[];
-
   scalar * ftracers = f.tracers;
-  f.tracers = f_tracers;
+  if (pcm.remap) {
+    foreach()
+      f0[] = f[];
+    f.tracers = f_tracers;
+  }
 
   scalar rhoh = pcm.byrhogas ? gas->rho : liq->rho;
   switch (pcm.advection) {
@@ -317,6 +328,9 @@ void phasechange_regression (void) {
     case PLANE_SHIFTING:
       vof_plane_shifting (f, mEvapTot, rhoh, dt);
   }
+
+  if (!pcm.remap)
+    return;
 
   f.tracers = ftracers;
 
@@ -356,7 +370,7 @@ face vector ufsave[];
 void phasechange_transport (void) {
   if (nv == 2) {
     foreach()
-      fu[] = f[];
+      fu[] = fu1[] = f[];
     vof_advection ({fu}, iter);
 
     face vector ufl = uflist[1];
@@ -365,6 +379,13 @@ void phasechange_transport (void) {
       uf.x[] = ufl.x[];
     }
     boundary ((scalar *){uf});  // do not remove
+
+    /**
+    With `pcm.remap = false`, the liquid tracers are transported with the
+    liquid velocity by *fu1* (previous approach). */
+
+    if (!pcm.remap)
+      vof_advection ({fu1}, iter);
   }
 }
 
@@ -396,11 +417,22 @@ void phasechange_diffusion (void) {
   *f* by the vapor produced at the interface, which is added (or removed) with
   the interfacial values. */
 
-  if (nv == 2)
-    phasechange_tracers (gas->tracers, fu, f, F_ERR);
+  if (nv == 2 && !pcm.remap) {
 
-  phase_tracers_to_scalars (liq, f, tol = F_ERR);
-  phase_tracers_to_scalars (gas, f, tol = F_ERR);
+    /**
+    With `pcm.remap = false` (previous approach), the intensive values are
+    obtained from the volume fractions which transported the tracers. */
+
+    phase_tracers_to_scalars (liq, fu1, tol = F_ERR);
+    phase_tracers_to_scalars (gas, fu, tol = F_ERR);
+  }
+  else {
+    if (nv == 2)
+      phasechange_tracers (gas->tracers, fu, f, F_ERR);
+
+    phase_tracers_to_scalars (liq, f, tol = F_ERR);
+    phase_tracers_to_scalars (gas, f, tol = F_ERR);
+  }
 
   phase_update_mw_moles (liq, f, tol = P_ERR, extend = true);
   phase_update_mw_moles (gas, f, tol = P_ERR, extend = true);
@@ -581,7 +613,11 @@ event defaults (i = 0) {
 
   /**
   The phase tracers are transported with *f*, except for the gas tracers with
-  `nv == 2`, which are transported with *fu* using the gas velocity. */
+  `nv == 2`, which are transported with *fu* using the gas velocity. With
+  `nv == 2` and `pcm.remap = false` (previous approach), the liquid tracers
+  are also transported by a helper fraction, *fu1*. Since this is decided
+  here, `pcm.remap` must be set before the `defaults` event (e.g. in `main`).
+  */
 
   f_tracers = f.tracers;
   // These passages are necessary to avoid memory leaks
@@ -591,23 +627,30 @@ event defaults (i = 0) {
     free (f_tracers2), f_tracers2 = NULL;
   }
   else {
-    f.tracers = f_tracers2;
+    if (pcm.remap)
+      f.tracers = f_tracers2;
+    else {
+      free (f_tracers2), f_tracers2 = NULL;
+      fu1.tracers = list_concat (fu1.tracers, liq->tracers);
+    }
     fu.tracers = list_concat (fu.tracers, gas->tracers);
   }
 
 #if TREE
   // Only f.tracers are set to the correct refine functions in
-  // [vof.h](src/vof.h). The helper fraction with its tracers must be set
+  // [vof.h](src/vof.h). The helper fractions with their tracers must be set
   // here. Do not remove.
-  fu.refine = fraction_refine;
-  set_prolongation (fu, fraction_refine);
-  for (scalar t in fu.tracers) {
-    set_restriction (t, restriction_volume_average);
-    t.refine = vof_concentration_refine;
-    set_prolongation (t, vof_concentration_refine);
-    t.c = fu;
+  for (scalar c in {fu, fu1}) {
+    c.refine = fraction_refine;
+    set_prolongation (c, fraction_refine);
+    for (scalar t in c.tracers) {
+      set_restriction (t, restriction_volume_average);
+      t.refine = vof_concentration_refine;
+      set_prolongation (t, vof_concentration_refine);
+      t.c = c;
 
-    t.depends = list_add (t.depends, fu);
+      t.depends = list_add (t.depends, c);
+    }
   }
 #endif
 }
@@ -641,7 +684,9 @@ We free the tracer lists and the phases. */
 
 event cleanup (t = end) {
   free (fu.tracers), fu.tracers = NULL;
-  free (f.tracers), f.tracers = f_tracers;
+  free (fu1.tracers), fu1.tracers = NULL;
+  if (f.tracers != f_tracers)
+    free (f.tracers), f.tracers = f_tracers;
 
   delete_phase (liq);
   delete_phase (gas);
@@ -662,8 +707,15 @@ auto macro phasechange_vof() {
   phasechange_rate();
   phasechange_expansion();
   phasechange_divergence();
-  phasechange_regression();
-  phasechange_transport();
+
+  if (pcm.remap) {
+    phasechange_regression();
+    phasechange_transport();
+  }
+  else {
+    phasechange_transport();
+    phasechange_regression();
+  }
 }
 
 event vof (i++) {
