@@ -142,20 +142,6 @@ event init (i = 0) {
   foreach()
     f[] = 1.;
   f.sigma = 0.;
-
-  /**
-  The boundary conditions for temperature are set here because the phase model
-  initializes those in the `defaults` event. Both the solid and the fluid
-  temperature boundary conditions are set to the temperature of the solid
-  boundary and the temperatures of the fluid boundaries, respectively. Those
-  values are computed in [conjugate.h](../src/conjugate.h). */
-
-  scalar TL = liq->T, TG = gas->T;
-  TS[left] = dirichlet (TSB[]);
-  TL[left] = dirichlet (TLB[]);
-  TG[left] = dirichlet (TGB[]);
-
-  TL[right] = dirichlet (TL0);
 }
 
 /**

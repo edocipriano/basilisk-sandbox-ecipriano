@@ -135,7 +135,6 @@ int main (void) {
 
   nv = 2;
   pcm.emissivity = EMISSIVITY;
-  pcm.remap = false;
 
   /**
   We change the dimension of the domain as a function
