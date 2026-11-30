@@ -43,8 +43,9 @@ the localization of the expansion term (`expansion`, `shifting`), the
 treatment of the diffusion (`fick_corrected`, `molar_diffusion`,
 `mass_diffusion_enthalpy`, `normalize`), and the physics
 included in the model (`boiling`, `isothermal`, `isomassfrac`,
-`isothermal_interface`, `divergence`, `chemistry`, `emissivity`), and the
-update of the phase tracers by the phase change (`remap`). The models
+`isothermal_interface`, `divergence`, `chemistry`, `emissivity`), the
+location of the heat transfer resistance (`resistance`), and the update of the
+phase tracers by the phase change (`remap`). The models
 set their own values in `init`, which can be overridden by the simulation in
 `end_init`. */
 
@@ -72,6 +73,7 @@ struct PhaseChangeModel {
   bool chemistry;
   bool normalize;
   double emissivity;
+  bool resistance;
   bool remap;
 } pcm = {
   ADVECTION_VELOCITY,         // advection
@@ -96,6 +98,7 @@ struct PhaseChangeModel {
   false,                      // chemistry
   true,                       // normalize
   0.,                         // emissivity
+  true,                       // resistance
   true,                       // remap
 };
 

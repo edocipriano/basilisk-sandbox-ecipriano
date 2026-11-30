@@ -113,8 +113,8 @@ int main (void) {
   accommodation coefficient. It is not the accommodation coefficient itself because
   different works have different definitions of such quantity. */
 
-  RInt = sqrt (2.*pi*8.314*pow (TIntVal, 3.)/0.338)/rho2/sq (dhev);
-  acc = 0;
+  double acc = 0.;
+  RInt = acc*sqrt (2.*pi*8.314*pow (TIntVal, 3.)/0.338)/rho2/sq (dhev);
 
   f.height = h;
 

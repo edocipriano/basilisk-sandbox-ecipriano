@@ -131,6 +131,7 @@ int main (void) {
 
   Tbulk = 3., Tsat = 1., TIntVal = 1.;
   TL0 = Tbulk, TG0 = TIntVal;
+  RInt = 1e-2/lambda1;
 
   /**
   We change the dimension of the domain, the surface tension coefficient, and

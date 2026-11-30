@@ -108,11 +108,22 @@ double rho3 = 1., cp3 = 1., lambda3 = 1., TS0 = 300.;
 /**
 ### Heat transfer resistance
 
-We introduce the values of heat transfer resistance (from Hertz-Knudsen theory) and
-the accommodation coefficient. The former is a function of the material
-properties, while the latter is a case-dependent factor. */
+The heat transfer resistance $R_{Int}$, defined in
+[boiling.h](boiling.h#heat-transfer-resistance), is applied by default at the
+gas-liquid interface (see [boiling.h](boiling.h#interfacial-resistance)). It
+is applied at the solid-fluid boundary instead with `pcm.resistance = false`
+(for debugging) or without `IMPLICIT`, where the interface placement is not
+available. */
 
-double RInt = 0., acc = 1.;
+extern double RInt;
+
+static inline double conjugate_resistance (void) {
+#if IMPLICIT
+  return pcm.resistance ? 0. : RInt;
+#else
+  return RInt;
+#endif
+}
 
 /**
 ### Solid-fluid boundary
@@ -180,7 +191,7 @@ plus the half-cell resistance of the solid):
 $$
 T_B = \dfrac{R_f T_S + R_{ext} T}{R_f + R_{ext}}
 \qquad
-R_{ext} = acc\,R_{Int} + \dfrac{\Delta}{2\lambda_s}
+R_{ext} = R_{Int} + \dfrac{\Delta}{2\lambda_s}
 $$
 This is a Robin condition, $T_B + \lambda R_{ext}\,\partial_n T = T_S$, imposed
 using [navier()](/src/grid/cartesian-common.h#navier). It is implicit with
@@ -189,7 +200,7 @@ one of the previous time step. Where the wall face is not in contact with the
 solid ($f_w = 0$) the boundary is adiabatic. */
 
 static double conjugate_rext (Point point) {
-  return acc*RInt + Delta/(2.*lambdas[]);
+  return conjugate_resistance() + Delta/(2.*lambdas[]);
 }
 
 double conjugate_length (Phase * phase, Point point = point) {
@@ -275,7 +286,7 @@ double conjugate_wall_solid (Point point) {
 }
 
 double conjugate_wall_fluid (Point point) {
-  return conjugate_wall_solid (point) - acc*RInt*qw[];
+  return conjugate_wall_solid (point) - conjugate_resistance()*qw[];
 }
 
 /**
