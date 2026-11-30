@@ -181,12 +181,33 @@ vofrecon vof_reconstruction (Point point, scalar f) {
 * *fts*: field to shift
 * *f*: vof volume fraction field
 * *dir*: shifting direction: 1 liquid, gas otherwise
+* *err*: if not NULL, relative error on the integral of *fts* before the
+  conservation is enforced, $(tot_{new} - tot_{old})/tot_{old}$
 */
 
 scalar avg[];
 
+/**
+Ghost cells beyond a (non-periodic) domain boundary are excluded from the
+shifting: they do not store any value, and whether what is sent into them
+comes back depends on the boundary condition on *f* (it does for symmetry,
+it does not e.g. for [contact-small.h](contact-small.h) at small/large
+angles). Inside *foreach_neighbor()*, *x*, *y*, *z* are the coordinates of
+the neighbor. */
+
+#if dimension == 1
+# define shift_outside() (!Period.x && (x < X0 || x > X0 + L0))
+#elif dimension == 2
+# define shift_outside() ((!Period.x && (x < X0 || x > X0 + L0)) ||     \
+                          (!Period.y && (y < Y0 || y > Y0 + L0)))
+#else
+# define shift_outside() ((!Period.x && (x < X0 || x > X0 + L0)) ||     \
+                          (!Period.y && (y < Y0 || y > Y0 + L0)) ||     \
+                          (!Period.z && (z < Z0 || z > Z0 + L0)))
+#endif
+
 trace
-void shift_field (scalar fts, scalar f, int dir) {
+void shift_field (scalar fts, scalar f, int dir, double * err = NULL) {
 
   // scalar avg[]; // fixme: if avg is local and not global, there is a problem.
   // My impression is that `no_restriction` is not working - but it should be
@@ -205,7 +226,7 @@ void shift_field (scalar fts, scalar f, int dir) {
       if (dir == 1) {
         int count = 0;
         foreach_neighbor (1) {
-          if (f[] > 1.-F_ERR && cm[]) // Number of pure-liquid cells close to the interfacial cell
+          if (f[] > 1.-F_ERR && cm[] && !shift_outside()) // Number of pure-liquid cells close to the interfacial cell
             count ++;
         }
         avg[] = count;
@@ -213,13 +234,25 @@ void shift_field (scalar fts, scalar f, int dir) {
       else {
         int count = 0;
         foreach_neighbor (1) {
-          if (f[] < F_ERR && cm[]) // Number of pure-gas cells close to the interfacial cell
+          if (f[] < F_ERR && cm[] && !shift_outside()) // Number of pure-gas cells close to the interfacial cell
             count ++;
         }
         avg[] = count;
       }
     }
   }
+
+  /**
+  Interfacial cells with no pure neighbor would loose their contribution,
+  resulting in small conservation error. This may happen in unresolved cases:
+  small droplets and bubbles or interfaces adjacent to the boundaries. To
+  enforce convergence, we distribute the error on the shifted field based on its
+  value. */
+
+  double totold = 0.;
+  foreach (reduction(+:totold))
+    if (cm[] > 0.)
+      totold += fts[]*dv()/cm[];
 
   scalar sf0[];
   foreach() {
@@ -234,7 +267,7 @@ void shift_field (scalar fts, scalar f, int dir) {
       if (f[] > 1.-F_ERR && cm[]) { // Move toward pure-liquid
         double val = 0.;
         foreach_neighbor (1) {
-          if (f[] > F_ERR && f[] < 1. - F_ERR && avg[] > 0) {
+          if (f[] > F_ERR && f[] < 1. - F_ERR && avg[] > 0 && !shift_outside()) {
             val += sf0[]/avg[];
           }
         }
@@ -245,7 +278,7 @@ void shift_field (scalar fts, scalar f, int dir) {
       if (f[] < F_ERR && cm[]) { // Move toward pure-gas
         double val = 0.;
         foreach_neighbor (1) {
-          if (f[] > F_ERR && f[] < 1. - F_ERR && avg[] > 0) {
+          if (f[] > F_ERR && f[] < 1. - F_ERR && avg[] > 0 && !shift_outside()) {
             val += sf0[]/avg[];
           }
         }
@@ -253,42 +286,74 @@ void shift_field (scalar fts, scalar f, int dir) {
       }
     }
   }
+
+  double totnew = 0.;
+  foreach (reduction(+:totnew))
+    if (cm[] > 0.)
+      totnew += fts[]*dv()/cm[];
+  if (err)
+    *err = (totold != 0.) ? (totnew - totold)/totold : 0.;
+  if (totnew != 0.)
+    foreach()
+      fts[] *= totold/totnew;
 }
 
 #include "diffusion-flux.h"
 
+/**
+## *shift_diffusion()*: Smear a field shifted toward the pure gas or liquid cells
+
+The field is smeared by one implicit step of a diffusion equation with
+$\Delta t D = c\Delta^2$, where $\Delta$ is the size of the finest cells and
+$c$ = *cells*: the length scale of the smearing is $\sqrt{c}\Delta$. The
+diffusion is confined to the pure cells of the phase selected by *dir* (1
+liquid, gas otherwise), and the tolerance *tol* is relative to the maximum of
+the field.
+
+* *fts*: field to smear (already shifted, see *shift_field()*)
+* *f*: vof volume fraction field
+* *dir*: phase: 1 liquid, gas otherwise
+* *cells*: $c$, square of the smearing length in cells
+* *tol*: relative tolerance of the diffusion solver
+* *err*: if not NULL, relative error on the integral of *fts* before the
+  conservation is enforced, $(tot_{new} - tot_{old})/tot_{old}$
+*/
+
 trace
-void shift_diffusion (scalar fts, scalar f,
-    double cells = 0.1, double tol = 1e-3)
+void shift_diffusion (scalar fts, scalar f, int dir,
+    double cells = 1., double tol = 1e-6, double * err = NULL)
 {
   foreach()
     fts[] = (cm[] > 0) ? fts[]/cm[] : 0.;
   double totold = statsf (fts).sum;
+  double ftsmax = normf (fts).max;
 
-  double delta = L0/(1 << grid->maxdepth);
-  double diff = cells*sq(delta);
+  if (ftsmax > 0.) {
+    double delta = L0/(1 << grid->maxdepth);
+    double diff = cells*sq(delta);
 
-  scalar theta[];
-  foreach()
-    theta[] = cm[];
+    scalar theta[];
+    foreach()
+      theta[] = cm[];
 
-  face vector D[];
-  foreach_face() {
-    D.x[] = diff*fm.x[];
-    if (f[-1] > F_ERR && f[-1] < 1.-F_ERR && fts[] != 0.)
-      D.x[] *= 0.;
-    else if (f[] > F_ERR && f[] < 1.-F_ERR && fts[-1] != 0.)
-      D.x[] *= 0.;
+    face vector D[];
+    foreach_face() {
+      bool pure = (dir == 1) ? (f[-1] > 1. - F_ERR && f[] > 1. - F_ERR) :
+        (f[-1] < F_ERR && f[] < F_ERR);
+      D.x[] = pure ? diff*fm.x[] : 0.;
+    }
+
+    double TOLERANCE_BACKUP = TOLERANCE;
+    TOLERANCE = tol*ftsmax;
+    diffusion (fts, 1., D = D, theta = theta);
+    TOLERANCE = TOLERANCE_BACKUP;
   }
 
-  double TOLERANCE_BACKUP = TOLERANCE;
-  TOLERANCE = tol;
-  diffusion (fts, 1., D = D, theta = theta);
-  TOLERANCE = TOLERANCE_BACKUP;
-
   double totnew = statsf (fts).sum;
+  if (err)
+    *err = (totold != 0.) ? (totnew - totold)/totold : 0.;
   foreach()
-    fts[] *= cm[]*totold/totnew;
+    fts[] *= (totnew != 0.) ? cm[]*totold/totnew : cm[];
 }
 
 /**

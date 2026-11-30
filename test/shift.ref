@@ -1,0 +1,9 @@
+theta =  30, integral initial = -1.510485e-01, error = +0.000000e+00
+theta =  30, integral shifted = -1.510485e-01, error = +1.837527e-16
+theta =  30, integral smeared = -1.510485e-01, error = +2.352195e-06
+theta =  90, integral initial = -8.082931e-02, error = +0.000000e+00
+theta =  90, integral shifted = -8.082931e-02, error = -0.000000e+00
+theta =  90, integral smeared = -8.082931e-02, error = +5.593151e-07
+theta = 140, integral initial = -1.888850e-02, error = +0.000000e+00
+theta = 140, integral shifted = -1.888850e-02, error = -6.148650e-02
+theta = 140, integral smeared = -1.888850e-02, error = +4.007475e-06
