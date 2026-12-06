@@ -1,5 +1,7 @@
-# Run the simulations in run/ which have a reference log (run/<case>.ref)
-# against the latest upstream Basilisk, one parallel job per case.
+# Run the simulations in run/ and the tests in test/ which have a
+# reference log (<case>.ref) against the latest upstream Basilisk, one
+# parallel job per case. The jobs of test/ are named test/<case>; the
+# tests of test/ which use OpenSMOKE are skipped.
 #
 # Cases which already passed with identical inputs (sources, included
 # headers, .ref, Makefile, Basilisk and Cantera versions) are not run
@@ -140,7 +142,7 @@ jobs:
   # One (quick) job per case which already passed with identical inputs,
   # so that the status of all the cases is shown for each run.
   uptodate:
-    name: ${{ matrix.case }} (up to date)
+    name: ${{ matrix.name }} (up to date)
     needs: basilisk
     if: needs.basilisk.outputs.uptodate != '[]'
     runs-on: ubuntu-24.04
@@ -156,13 +158,13 @@ jobs:
       - name: Passed with identical inputs
         run: |
           if test -f pass/${{ matrix.case }}; then
-            echo "${{ matrix.case }} passed with identical inputs at commit $(cat pass/${{ matrix.case }})"
+            echo "${{ matrix.name }} passed with identical inputs at commit $(cat pass/${{ matrix.case }})"
           else
-            echo "${{ matrix.case }} passed with identical inputs (${{ matrix.key }}, on another branch)"
+            echo "${{ matrix.name }} passed with identical inputs (${{ matrix.key }}, on another branch)"
           fi
 
   test:
-    name: ${{ matrix.case }}
+    name: ${{ matrix.name }}
     needs: basilisk
     if: needs.basilisk.outputs.cases != '[]'
     runs-on: ubuntu-24.04
@@ -183,6 +185,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libgsl-dev gawk
 
+      # For the cases which fit their results with gnuplot (popen)
+      - name: Install gnuplot
+        if: matrix.gnuplot
+        run: sudo apt-get install -y -qq --no-install-recommends gnuplot-nox
+
       - name: Install Cantera
         if: matrix.cantera
         uses: mamba-org/setup-micromamba@v2
@@ -198,8 +205,8 @@ jobs:
       - name: Set up environment
         run: bash .github/scripts/setup-env.sh
 
-      - name: Run ${{ matrix.case }}
-        working-directory: run
+      - name: Run ${{ matrix.name }}
+        working-directory: ${{ matrix.dir }}
         run: |
           grep -m1 'model name' /proc/cpuinfo
           if [[ " $CPU_GENERIC " == *" ${{ matrix.case }} "* ]]; then
@@ -212,10 +219,10 @@ jobs:
 
       - name: Show the diff in the summary
         if: failure()
-        working-directory: run
+        working-directory: ${{ matrix.dir }}
         run: |
           {
-            echo "### ${{ matrix.case }}"
+            echo "### ${{ matrix.name }}"
             echo '```diff'
             cat ${{ matrix.case }}*/fail 2> /dev/null | head -300
             echo '```'
@@ -236,11 +243,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.case }}
+          name: ${{ matrix.dir == 'run' && matrix.case || format('{0}-{1}', matrix.dir, matrix.case) }}
           path: |
-            run/${{ matrix.case }}*/log
-            run/${{ matrix.case }}*/out
-            run/${{ matrix.case }}*/fail
-            run/${{ matrix.case }}*.log~
+            ${{ matrix.dir }}/${{ matrix.case }}*/log
+            ${{ matrix.dir }}/${{ matrix.case }}*/out
+            ${{ matrix.dir }}/${{ matrix.case }}*/fail
+            ${{ matrix.dir }}/${{ matrix.case }}*.log~
           if-no-files-found: ignore
           retention-days: 7

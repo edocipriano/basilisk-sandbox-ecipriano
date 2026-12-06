@@ -1,112 +1,141 @@
 /**
-# Aslam Extrapolations
+# Aslam Extrapolations from a VOF field
 
-This test case is similar to [aslam.c](aslam.c). However,
-instead of starting from the level set field, we start from
-a vof field, which is converted into level set, and then
-Aslam extrapolations are performed.
+This test case is similar to [aslam.c](aslam.c). However, instead of
+starting from the level set field, we start from a volume fraction
+field, which is converted into a level set with *vof_to_ls()*. The
+extrapolation region is defined by the volume fraction field: the
+field is known only in the full cells ($f = 1$), and it is
+extrapolated in the interfacial and gas cells.
+
+The errors are computed with respect to the exact extrapolations of
+[aslam.c](aslam.c), in the extrapolated cells within $3\Delta$ from
+the interface. They also include the errors of the level set
+reconstructed from the VOF field, which defines the normals: the
+constant and linear extrapolations keep their first and second order
+convergence, while the quadratic extrapolation is limited to about
+second order by the accuracy of the reconstructed normals.
 */
 
 #include "grid/multigrid.h"
 #include "utils.h"
 #include "aslam.h"
-#include "redistance.h"
 #include "view.h"
 
-/**
-We define a function that writes a picture with the
-map and isolines of the extended scalar fields.
-*/
+#define R0 2.
 
-void write_picture (char* name, scalar u) {
+scalar levelset[], u[], f[];
+
+double exact (double x, double y, int degree) {
+  double r = sqrt (sq(x) + sq(y)), ct = x/r, st = y/r;
+  double xg = R0*ct, yg = R0*st, d = r - R0;
+  double u0 = cos(xg)*sin(yg);
+  double ur = - sin(xg)*sin(yg)*ct + cos(xg)*cos(yg)*st;
+  double urr = - cos(xg)*sin(yg) - 2.*sin(xg)*cos(yg)*st*ct;
+  return u0 + (degree > 0 ? d*ur : 0.) + (degree > 1 ? sq(d)/2.*urr : 0.);
+}
+
+/**
+The field is initialized only in the full cells. */
+
+void initialize (void) {
+  foreach()
+    u[] = (f[] >= 1.) ? cos(x)*sin(y) : 0.;
+}
+
+void band_error (int degree, double * eavg, double * emax) {
+  double sum = 0., max = 0.;
+  int n = 0;
+  foreach (reduction(+:sum) reduction(max:max) reduction(+:n)) {
+    double phi = sqrt (sq(x) + sq(y)) - R0;
+    if (f[] < 1. && phi <= 3.*Delta) {
+      double e = fabs (u[] - exact (x, y, degree));
+      sum += e, n++;
+      if (e > max)
+        max = e;
+    }
+  }
+  *eavg = sum/n, *emax = max;
+}
+
+void write_picture (char * name) {
   vertex scalar phi[];
   foreach_vertex()
     phi[] = (u[] + u[-1] + u[0,-1] + u[-1,-1])/4.;
   clear();
-  isoline ("levelset", val = 0., lw = 2.);
-  isoline ("phi", n = 30);
+  draw_vof ("f", lw = 2.);
+  isoline ("phi", n = 20, min = -1.5, max = 1.5);
   squares ("phi", spread = -1);
   box();
   save (name);
 }
 
-void write_levelset (void) {
+int main (void) {
+  size (2.*pi);
+  origin (-pi, -pi);
+
+  char * names[] = {"constant", "linear", "quadratic"};
+
+  for (int degree = 0; degree <= 2; degree++) {
+    fprintf (stderr, "# %s, second order scheme\n", names[degree]);
+    fprintf (stderr, "# N  E_avg  R_avg  E_max  R_max\n");
+    double eavg0 = 0., emax0 = 0.;
+    for (int N = 64; N <= 256; N *= 2) {
+      init_grid (N);
+
+      /**
+      We initialize the volume fraction field and we reconstruct the
+      level set field. */
+
+      fraction (f, sq(R0) - sq(x) - sq(y));
+      vof_to_ls (f, levelset, imax = 300);
+
+      initialize();
+      aslam_extrapolation (u, levelset, degree, cfl = 0.5, nmax = 100,
+          c = f, second = true);
+      double eavg, emax;
+      band_error (degree, &eavg, &emax);
+      if (N == 64)
+        fprintf (stderr, "%d %.1e - %.1e -\n", N, eavg, emax);
+      else
+        fprintf (stderr, "%d %.1e %.1f %.1e %.1f\n", N, eavg,
+            log(eavg0/eavg)/log(2.), emax, log(emax0/emax)/log(2.));
+      eavg0 = eavg, emax0 = emax;
+
+      if (N == 128) {
+        initialize();
+        aslam_extrapolation (u, levelset, degree, cfl = 0.5, nmax = 1000,
+            c = f, second = true);
+        char name[80];
+        sprintf (name, "%s.png", names[degree]);
+        write_picture (name);
+      }
+    }
+    fprintf (stderr, "\n");
+  }
+
   clear();
-  isoline ("levelset", val = 0., lw = 2.);
+  draw_vof ("f", lw = 2.);
   squares ("levelset", spread = -1);
   box();
   save ("levelset.png");
-}
 
-#define ufunc(x,y)(x*y)
-#define circle(x,y,R)(sq(R) - sq(x) - sq(y))
-
-/**
-We declare the level set field *levelset*, and
-the field to extrapolate *u*. */
-
-scalar levelset[], u[], f[];
-
-int main (void) {
-
-  /**
-  We set the domain geometry and we initialize
-  the grid. */
-
-  size (2.*pi);
-  origin (-pi,-pi);
-  init_grid (1 << 8);
-  double R0 = 2.;
-
-  /**
-  We initialize the volume fraction field. */
-
-  fraction (f, (sq(R0) - sq(x) - sq(y)));
-
-  /**
-  We reconstruct the levelset field. */
-
-  vof_to_ls (f, levelset, imax=300);
-  write_levelset();
-
-  /**
-  We initialize the function *u* to be extrapolated
-  and we call the *constant_extrapolation()* function.
-  The extrapolations are perfomed using a $\Delta t$
-  of 0.01 (it must be small enough to guarantee the
-  stability of the explicit in time discretization),
-  and using a total number of time steps equal to 300,
-  in order to obtain a steady-state solution. */
-
-  foreach()
-    u[] = ufunc(x,y)*f[];
-  write_picture ("initial.png", u);
-
-  constant_extrapolation (u, levelset, 0.5, 300, c=f);
-  write_picture ("constant.png", u);
-  fprintf (stderr, "constant = %g\n", statsf(u).sum);
-
-  /**
-  We re-initialize the function *u* and we apply the
-  *linear_extrapolation()*. */
-
-  foreach()
-    u[] = ufunc(x,y)*f[];
-  linear_extrapolation (u, levelset, 0.5, 300, c=f);
-  write_picture ("linear.png", u);
-  fprintf (stderr, "linear = %g\n", statsf(u).sum);
+  initialize();
+  write_picture ("initial.png");
 }
 
 /**
 ## Results
 
-![Level Set](aslamvof/levelset.png)
+![Level set reconstructed from the VOF field](aslamvof/levelset.png)
 
 ![Initial field](aslamvof/initial.png)
 
 ![Constant extrapolation](aslamvof/constant.png)
 
 ![Linear extrapolation](aslamvof/linear.png)
+
+![Quadratic extrapolation](aslamvof/quadratic.png)
 
 ## References
 
@@ -123,4 +152,3 @@ int main (void) {
 }
 ~~~
 */
-

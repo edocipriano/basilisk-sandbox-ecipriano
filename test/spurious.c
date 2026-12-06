@@ -166,12 +166,16 @@ event error (t = end) {
   }
   
   /**
-  We output these on standard error (i.e. the *log* file). */
+  We output these on standard error (i.e. the *log* file), with two
+  significant digits so that the reference is not sensitive to
+  round-off. Velocities below $10^{-10}$ are round-off errors and they
+  are written as zero. */
 
   norm ne = normf (ec);
-  fprintf (stderr, "%d %g %g %g %g %g %g\n", 
+  double umax = normf(un).max*sqrt(DIAMETER);
+  fprintf (stderr, "%d %g %.2g %.2g %.2g %.2g %.2g\n", 
 	   LEVEL, LAPLACE, 
-	   normf(un).max*sqrt(DIAMETER), 
+	   umax > 1e-10 ? umax : 0.,
 	   ne.avg, ne.rms, ne.max,
 	   ekmax);
 }

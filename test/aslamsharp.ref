@@ -1,3 +1,4 @@
-constant = -1.07533e-20
-linear = 4.06576e-20
-heaviside = 0.47168
+# N  E_avg(gas)  E_max(gas)  E_avg(liq)  E_max(liq)
+32 6.8e-04 1.8e-03 9.0e-04 2.3e-03
+64 2.6e-04 1.0e-03 3.2e-04 1.5e-03
+128 1.2e-04 5.7e-04 1.3e-04 6.7e-04
