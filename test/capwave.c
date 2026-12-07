@@ -135,7 +135,7 @@ resolution (number of grid points per wavelength) and the relative RMS
 error. */
 
 event error (t = end)
-  fprintf (stderr, "%g %g\n", N/L0, sqrt(se/ne)/0.01);
+  fprintf (stderr, "%g %.2g\n", N/L0, sqrt(se/ne)/0.01);
 
 #if 0
 event gfsview (i += 1) {

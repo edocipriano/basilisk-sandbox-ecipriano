@@ -2,7 +2,9 @@
 # Interface Regression Velocity
 
 This module test the capability of the interface regression
-model implemented in [evaporation.h](../src/evaporation.h).
+model implemented in [regression.h](../src/regression.h), used by
+[phasechange.h](../src/phasechange.h) with the *ADVECTION_VELOCITY*
+policy.
 The interface gradients are computed at cell centeres, and
 so is the vaporization rate. Therefore, interpolations are
 needed to transform the vaporization rate in an interface
@@ -57,20 +59,17 @@ the interface normal.
 /**
 ## Phase Change Setup
 
-We suppress the expansion term in the continuity equation,
-it is not relevant for this test. Therefore, we do not need
-a method to compute the *extended* velocity. For this
-reason, after the declaration of the field $\mathbf{u}_f$
-we set the extended velocity to be equal to this one-field
-face velocity. */
-
-#define DIFFUSIVE
+We use the low-Mach solver with the phase change module and the fixed
+flux policy. The expansion term in the continuity equation is
+suppressed, since it is not relevant for this test: the velocity
+field remains zero, and the interface moves only because of the
+phase change. The phases are isothermal and with constant mass
+fractions, since we do not solve for temperature and species. */
 
 #include "grid/multigrid.h"
-#include "navier-stokes/centered-evaporation.h"
-#define ufext uf
+#include "navier-stokes/low-mach.h"
 #include "two-phase.h"
-#include "evaporation.h"
+#include "phasechange.h"
 #include "fixedflux.h"
 #include "view.h"
 
@@ -78,15 +77,22 @@ face velocity. */
 ## Simulation Setup
 
 We set the value of the vaporization rate per unit of
-interface surface. We also declare the index of the
+interface surface, and the phase change options. We also declare the index of the
 simulation case (we run 3 different cases). */
 
-double mEvapVal = -0.02;
 int sim = 0;
 
 int main (void) {
   origin (-0.5, -0.5);
   DT = 1.e-2;
+
+  mEvapVal = -0.02;
+  pcm.advection = ADVECTION_VELOCITY;
+  pcm.expansion = false;
+  pcm.shifting = NO_SHIFTING;
+  pcm.isothermal = true;
+  pcm.isomassfrac = true;
+
   for (sim=0; sim<3; sim++) {
     init_grid (1 << 6);
     run();
@@ -110,26 +116,6 @@ event init (i = 0) {
 
 The following lines of code are for post-processing purposes.
 */
-
-/**
-### Compute Divergence
-
-We compute the divergence of the modified velocity field,
-used by the vof advection. The interface regression velocity
-is computed in the vof event. Therefore, we compute the
-divergence in the tracer_advection event, which is executed
-right after vof. */
-
-scalar divu[];
-
-event tracer_advection (i++) {
-  foreach() {
-    divu[] = 0.;
-    foreach_dimension()
-      divu[] += ((uf.x[1] - vpc.x[1]) - (uf.x[] - vpc.x[]));
-    divu[] /= Delta;
-  }
-}
 
 /**
 ### Time-Derivative of the Volume Fraction
@@ -158,19 +144,23 @@ event vof (i++) {
 }
 
 /**
-Then, we compute the volume integrals. */
+Then, we compute the volume integrals. The interfacial vaporization
+rate is computed from the PLIC reconstruction of the volume fraction
+before the advection, which is the one used to build the interface
+regression velocity. */
 
-scalar mEvapEff[], mEvapVol[];
+scalar mEvapEff[];
 
 event tracer_advection (i++) {
   foreach() {
     mEvapEff[] = (f[] - fold[])/dt;
     mEvapEff[] = fabs (mEvapEff[]) > F_ERR ? mEvapEff[] : 0.;
-    vofrecon vr = vof_reconstruction (point, f);
-    mEvapVol[] = mEvapTot[]*vr.dirac;
   }
+  double totmEvapVol = 0.;
+  foreach_interfacial_plic (fold, F_ERR, reduction(+:totmEvapVol))
+    totmEvapVol += mEvapTot[]*dirac*dv();
   double totmEvapEff = rho1*statsf(mEvapEff).sum;
-  double totmEvapVol = rho1*statsf(mEvapVol).sum;
+  totmEvapVol *= rho1;
 
   fprintf (stderr, "%g %g %g\n", t, totmEvapEff, totmEvapVol);
 }
@@ -182,13 +172,13 @@ event closefile (t = end,last) {
 /**
 ### Movie
 
-We write the animation with the divergence of the velocity
-field and the interface facets. */
+We write the animation with the time derivative of the volume
+fraction and the interface facets. */
 
 void write_movie (char * name) {
   clear();
   draw_vof ("f", lw = 3);
-  squares ("divu", spread=-1);
+  squares ("mEvapEff", spread=-1);
   cells();
   save (name);
 }
@@ -204,8 +194,8 @@ event movie (t += 0.1; t <= 10) {
 /**
 ## Results
 
-The animations show the divergence of the velocity that
-transports the volume fraction.
+The animations show the time derivative of the volume fraction
+due to the interface regression velocity.
 
 ![Sphere](interfaceregression/case1.mp4)
 
