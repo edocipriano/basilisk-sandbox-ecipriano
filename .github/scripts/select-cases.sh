@@ -22,7 +22,7 @@
 #   cases=[{"dir": ..., "case": ..., "name": ..., "key": ...,
 #           "cantera": ..., "gnuplot": ...}, ...]
 #   uptodate=[{"dir": ..., "case": ..., "name": ..., "key": ...}, ...]
-# where "name" is <case> for run/ and test/<case> for test/, and the
+# where "name" is <dir>/<case> (e.g. run/fixedflux, test/aslam), and the
 # keys of test/ are prefixed by pass-test- (pass- for run/).
 
 set -euo pipefail
@@ -38,9 +38,9 @@ for dir in run test; do
                    "$root/.github/scripts/setup-env.sh"
                echo "$STAMP ${CANTERA:-} ${RUNNER:-}") | sha256sum)
     if test "$dir" = run; then
-        prefix=pass-; nameprefix=
+        prefix=pass-
     else
-        prefix=pass-test-; nameprefix=test/
+        prefix=pass-test-
     fi
     for ref in *.ref; do
         c=${ref%.ref}
@@ -66,7 +66,7 @@ for dir in run test; do
                      if test -f "$f"; then sha256sum < "$f"; fi
                  done) | sha256sum | cut -c1-16)
         key="$prefix$c-$hash"
-        name="$nameprefix$c"
+        name="$dir/$c"
         entry="\"dir\":\"$dir\",\"case\":\"$c\",\"name\":\"$name\",\"key\":\"$key\""
         if test -z "${FORCE:-}" && grep -qx "$key" <<< "$passed"; then
             echo "up to date: $name ($key)" >&2

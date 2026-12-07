@@ -1,7 +1,7 @@
 # Run the simulations in run/ and the tests in test/ which have a
 # reference log (<case>.ref) against the latest upstream Basilisk, one
-# parallel job per case. The jobs of test/ are named test/<case>; the
-# tests of test/ which use OpenSMOKE are skipped.
+# parallel job per case, named <dir>/<case> (e.g. run/fixedflux,
+# test/aslam). The tests of test/ which use OpenSMOKE are skipped.
 #
 # Cases which already passed with identical inputs (sources, included
 # headers, .ref, Makefile, Basilisk and Cantera versions) are not run
@@ -243,7 +243,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.dir == 'run' && matrix.case || format('{0}-{1}', matrix.dir, matrix.case) }}
+          name: ${{ matrix.dir }}-${{ matrix.case }}
           path: |
             ${{ matrix.dir }}/${{ matrix.case }}*/log
             ${{ matrix.dir }}/${{ matrix.case }}*/out
