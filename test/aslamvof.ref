@@ -1,2 +1,18 @@
-constant = -5.94564e-16
-linear = 4.99777e-16
+# constant, second order scheme
+# N  E_avg  R_avg  E_max  R_max
+64 5.3e-02 - 8.3e-02 -
+128 2.7e-02 1.0 5.0e-02 0.7
+256 1.4e-02 1.0 2.6e-02 0.9
+
+# linear, second order scheme
+# N  E_avg  R_avg  E_max  R_max
+64 1.8e-02 - 6.7e-02 -
+128 4.4e-03 2.1 1.8e-02 1.9
+256 9.8e-04 2.2 4.7e-03 2.0
+
+# quadratic, second order scheme
+# N  E_avg  R_avg  E_max  R_max
+64 7.4e-03 - 2.9e-02 -
+128 1.3e-03 2.5 7.7e-03 1.9
+256 2.7e-04 2.2 2.4e-03 1.7
+
